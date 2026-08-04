@@ -1,4 +1,7 @@
-# SessionRestore
+# WinSessionRestore
+
+*Restores your Windows desktop session — application windows and browser tabs —
+after a reboot. Windows 10/11, no dependencies, no administrator rights.*
 
 Возвращает окна программ и вкладки браузера после перезагрузки Windows.
 
@@ -14,7 +17,8 @@
 
 ## Установка
 
-Скачайте `SessionRestoreSetup.exe` и запустите. Больше ничего не нужно:
+Скачайте **[SessionRestoreSetup.exe](../../releases/latest)** и запустите.
+Больше ничего не нужно:
 
 - права администратора не требуются — программа ставится только для вас;
 - ничего доустанавливать не надо: ни .NET, ни Python;
