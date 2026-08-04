@@ -1,0 +1,13 @@
+# Результат сборки: собирается из исходников через build.ps1
+dist/
+
+# Windows
+Thumbs.db
+desktop.ini
+*.lnk
+
+# Редакторы
+.vs/
+.idea/
+*.user
+*.suo
