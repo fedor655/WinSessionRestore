@@ -49,11 +49,11 @@ namespace SessionRestore
 
             if (options.RestoreWindows && config.RestoreWindowPositions && !options.DryRun)
             {
-                progress("Расставляю окна по местам…", 90);
+                progress(L.T("run.placing"), 90);
                 PlaceWindows(snapshot, options, config);
             }
 
-            progress("Готово", 100);
+            progress(L.T("run.done"), 100);
             return result;
         }
 
@@ -73,7 +73,7 @@ namespace SessionRestore
                                         AppConfig config, RestoreResult result,
                                         Action<string, int> progress)
         {
-            progress("Смотрю, что уже открыто…", 2);
+            progress(L.T("run.looking"), 2);
             HashSet<string> live = new HashSet<string>();
             try
             {
@@ -98,7 +98,7 @@ namespace SessionRestore
 
                 if (live.Contains(key)) { result.AppsAlreadyOpen++; continue; }
 
-                progress("Запускаю: " + entry.Title, percent);
+                progress(L.T("run.starting", entry.Title), percent);
                 try
                 {
                     if (options.DryRun)
@@ -157,7 +157,7 @@ namespace SessionRestore
                 return "explorer.exe \"" + entry.Folder + "\"";
             if (!string.IsNullOrEmpty(entry.ExePath))
                 return ("\"" + entry.ExePath + "\" " + (entry.Arguments ?? "")).Trim();
-            return "(нечего запускать)";
+            return L.T("cli.nothingToStart");
         }
 
         /// <summary>
@@ -204,11 +204,11 @@ namespace SessionRestore
 
                     if (useNative)
                     {
-                        progress(browser.Name + ": восстанавливаю сеанс…", 55);
+                        progress(L.T("run.browser", browser.Name), 55);
                         if (options.DryRun)
                         {
-                            result.Notes.Add(string.Format("{0} / {1}: штатное восстановление, {2} окон, {3} вкладок",
-                                browser.Name, profile.Name, profile.WindowCount, profile.TabCount));
+                            result.Notes.Add(L.T("cli.noteNative",
+                                browser.Name, profile.Name, windows.Count, chosenTabs));
                         }
                         else
                         {
@@ -216,8 +216,8 @@ namespace SessionRestore
                             Thread.Sleep(config.BrowserWindowDelayMs * 2);
                             running = true;
                         }
-                        result.BrowserWindows += profile.WindowCount;
-                        result.BrowserTabs += profile.TabCount;
+                        result.BrowserWindows += windows.Count;
+                        result.BrowserTabs += chosenTabs;
                         Log.Write(string.Format("{0}/{1}: native restore of {2} tabs",
                             browser.Name, profile.Name, profile.TabCount));
                         continue;
@@ -228,12 +228,11 @@ namespace SessionRestore
                     {
                         index++;
                         int percent = 45 + (int)(40.0 * index / windows.Count);
-                        progress(string.Format("{0}: окно {1} из {2} ({3} вкл.)",
-                            browser.Name, index, windows.Count, tabs.Count), percent);
+                        progress(L.T("run.browserWindow", browser.Name, index, windows.Count), percent);
 
                         if (options.DryRun)
                         {
-                            result.Notes.Add(string.Format("{0} / {1}: окно из {2} вкладок, первая — {3}",
+                            result.Notes.Add(L.T("cli.noteWindow",
                                 browser.Name, profile.Name, tabs.Count, tabs[0].Url));
                         }
                         else

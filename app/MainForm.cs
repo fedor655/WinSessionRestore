@@ -1,483 +1,445 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
 namespace SessionRestore
 {
-    /// <summary>The window the user opens to bring a session back.</summary>
+    /// <summary>
+    /// The window the user opens to bring a session back. It asks one question - what
+    /// to open - and has one main button that says exactly what will happen.
+    /// </summary>
     internal class MainForm : Form
     {
-        private ComboBox _snapshotBox;
-        private Button _snapNowButton, _settingsButton, _restoreButton, _closeButton;
-        private Button _allButton, _windowsOnlyButton, _tabsOnlyButton, _noneButton;
-        private TreeView _appsTree, _tabsTree;
-        private Label _appsLabel, _tabsLabel, _statusLabel;
-        private ProgressBar _progress;
+        private Label _title, _asOf, _status;
+        private TimePicker _time;
+        private FlatButton _settingsButton, _mainButton, _saveButton;
+        private CheckList _list;
 
-        private List<SnapshotSummary> _summaries = new List<SnapshotSummary>();
         private SnapshotData _snapshot;
-        private bool _suppressCheck;
-        private int _totalWindows, _totalTabs;
+        private int _totalTabs;
         private bool _busy;
 
         public MainForm()
         {
             BuildLayout();
-            LoadSnapshotList(null);
+            ApplyLanguage();
+            L.Changed += OnLanguageChanged;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) L.Changed -= OnLanguageChanged;
+            base.Dispose(disposing);
         }
 
         // ------------------------------------------------------------------ layout
         private void BuildLayout()
         {
-            Text = "SessionRestore — восстановление сеанса";
-            Icon = Ui.AppIcon();
-            Font = Ui.BaseFont;
-            ClientSize = Ui.Sz(1000, 660);
-            MinimumSize = Ui.Sz(780, 560);
+            Ui.StyleForm(this);
+            Text = Paths.DisplayName;
             StartPosition = FormStartPosition.CenterScreen;
-            AutoScaleMode = AutoScaleMode.None;
+            int room = Screen.PrimaryScreen.WorkingArea.Height - Ui.S(80);
+            ClientSize = new Size(Ui.S(520), Math.Min(Ui.S(700), room));
+            MinimumSize = Ui.Sz(430, 420);
 
-            Panel top = new Panel();
-            top.Dock = DockStyle.Top;
-            top.Height = Ui.S(88);
-            top.Padding = Ui.Pad(14, 10, 14, 6);
+            TableLayoutPanel page = new TableLayoutPanel();
+            page.Dock = DockStyle.Fill;
+            page.ColumnCount = 1;
+            page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            Label header = new Label();
-            header.Text = "Что восстановить?";
-            header.Font = Ui.TitleFont;
-            header.AutoSize = true;
-            header.Location = new Point(Ui.S(14), Ui.S(8));
-            top.Controls.Add(header);
+            // Heading: what this is, and which moment is being brought back.
+            TableLayoutPanel head = new TableLayoutPanel();
+            head.Dock = DockStyle.Fill;
+            head.AutoSize = true;
+            head.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            head.Margin = Ui.Pad(28, 22, 18, 12);
+            head.ColumnCount = 2;
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            _settingsButton = Ui.Button("Настройки", false);
-            _settingsButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _settingsButton.Location = new Point(ClientSize.Width - Ui.S(14) - _settingsButton.PreferredSize.Width, Ui.S(8));
+            _title = Ui.Label("", Ui.TitleFont, Theme.Text);
+            _title.AutoSize = false;
+            _title.AutoEllipsis = true;
+            _title.Dock = DockStyle.Fill;
+            _title.TextAlign = ContentAlignment.MiddleLeft;
+
+            _settingsButton = new FlatButton("", ButtonLook.Quiet);
+            _settingsButton.Anchor = AnchorStyles.Right;
             _settingsButton.Click += OnSettings;
-            top.Controls.Add(_settingsButton);
 
-            TableLayoutPanel row = new TableLayoutPanel();
-            row.Dock = DockStyle.Bottom;
-            row.Height = Ui.S(34);
-            row.ColumnCount = 3;
-            row.RowCount = 1;
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            FlowLayoutPanel moment = new FlowLayoutPanel();
+            moment.AutoSize = true;
+            moment.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            moment.WrapContents = false;
+            moment.Margin = Ui.Pad(0, 4, 0, 0);
+            _asOf = Ui.Label("", Ui.BaseFont, Theme.Muted);
+            _asOf.Anchor = AnchorStyles.Left;
+            _time = new TimePicker();
+            _time.Anchor = AnchorStyles.Left;
+            _time.SelectionChanged += delegate { LoadSelected(); };
+            moment.Controls.Add(_asOf);
+            moment.Controls.Add(_time);
 
-            Label snapLabel = new Label();
-            snapLabel.Text = "Снимок:";
-            snapLabel.AutoSize = true;
-            snapLabel.Anchor = AnchorStyles.Left;
-            snapLabel.Margin = Ui.Pad(2, 6, 8, 0);
+            head.Controls.Add(_title, 0, 0);
+            head.Controls.Add(_settingsButton, 1, 0);
+            head.Controls.Add(moment, 0, 1);
+            head.SetColumnSpan(moment, 2);
 
-            _snapshotBox = new ComboBox();
-            _snapshotBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            _snapshotBox.Dock = DockStyle.Fill;
-            _snapshotBox.Margin = Ui.Pad(0, 2, 8, 0);
-            _snapshotBox.SelectedIndexChanged += OnSnapshotChanged;
+            _list = new CheckList();
+            _list.Dock = DockStyle.Fill;
+            _list.Margin = new Padding(0);
+            _list.SelectionChanged += delegate { SetStatus(null); UpdateButton(); };
 
-            _snapNowButton = Ui.Button("Снять сейчас", false);
-            _snapNowButton.Margin = Ui.Pad(0, 1, 0, 0);
-            _snapNowButton.Click += OnSnapshotNow;
-
-            row.Controls.Add(snapLabel, 0, 0);
-            row.Controls.Add(_snapshotBox, 1, 0);
-            row.Controls.Add(_snapNowButton, 2, 0);
-            top.Controls.Add(row);
-
-            SplitContainer split = new SplitContainer();
-            split.Dock = DockStyle.Fill;
-            split.BorderStyle = BorderStyle.FixedSingle;
-
-            _appsLabel = new Label();
-            _appsLabel.Text = "Окна программ";
-            _appsLabel.Dock = DockStyle.Top;
-            _appsLabel.Height = Ui.S(24);
-            _appsLabel.Font = Ui.BoldFont;
-
-            _appsTree = new TreeView();
-            _appsTree.CheckBoxes = true;
-            _appsTree.Dock = DockStyle.Fill;
-            _appsTree.HideSelection = false;
-            _appsTree.AfterCheck += OnAfterCheck;
-            split.Panel1.Controls.Add(_appsTree);
-            split.Panel1.Controls.Add(_appsLabel);
-
-            _tabsLabel = new Label();
-            _tabsLabel.Text = "Вкладки браузера";
-            _tabsLabel.Dock = DockStyle.Top;
-            _tabsLabel.Height = Ui.S(24);
-            _tabsLabel.Font = Ui.BoldFont;
-
-            _tabsTree = new TreeView();
-            _tabsTree.CheckBoxes = true;
-            _tabsTree.Dock = DockStyle.Fill;
-            _tabsTree.HideSelection = false;
-            _tabsTree.ShowNodeToolTips = true;
-            _tabsTree.AfterCheck += OnAfterCheck;
-            split.Panel2.Controls.Add(_tabsTree);
-            split.Panel2.Controls.Add(_tabsLabel);
-
-            // The bottom strip sizes itself to its contents, so nothing can be clipped
-            // at any display scale.
-            TableLayoutPanel bottom = new TableLayoutPanel();
-            bottom.Dock = DockStyle.Bottom;
-            bottom.AutoSize = true;
-            bottom.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            bottom.Padding = Ui.Pad(14, 8, 14, 10);
-            bottom.ColumnCount = 2;
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-
-            FlowLayoutPanel quick = new FlowLayoutPanel();
-            quick.AutoSize = true;
-            quick.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            quick.WrapContents = false;
-            quick.Margin = Ui.Pad(0, 0, 0, 6);
-
-            _allButton = Ui.Button("Выбрать всё", false);
-            _windowsOnlyButton = Ui.Button("Только окна", false);
-            _tabsOnlyButton = Ui.Button("Только вкладки", false);
-            _noneButton = Ui.Button("Снять всё", false);
-            _allButton.Click += delegate { SetAll(true, true); };
-            _windowsOnlyButton.Click += delegate { SetAll(true, false); };
-            _tabsOnlyButton.Click += delegate { SetAll(false, true); };
-            _noneButton.Click += delegate { SetAll(false, false); };
-            quick.Controls.Add(_allButton);
-            quick.Controls.Add(_windowsOnlyButton);
-            quick.Controls.Add(_tabsOnlyButton);
-            quick.Controls.Add(_noneButton);
-
-            _progress = new ProgressBar();
-            _progress.Height = Ui.S(12);
-            _progress.Dock = DockStyle.Fill;
-            _progress.Margin = Ui.Pad(2, 0, 2, 6);
-            _progress.Visible = false;
-
-            _statusLabel = new Label();
-            _statusLabel.AutoSize = false;
-            _statusLabel.Dock = DockStyle.Fill;
-            _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
-            _statusLabel.Margin = Ui.Pad(2, 0, 8, 0);
-
-            FlowLayoutPanel buttons = new FlowLayoutPanel();
-            buttons.FlowDirection = FlowDirection.RightToLeft;
-            buttons.WrapContents = false;
-            buttons.AutoSize = true;
-            buttons.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            buttons.Margin = new Padding(0);
-
-            _closeButton = Ui.Button("Закрыть", true);
-            _closeButton.Margin = Ui.Pad(8, 0, 0, 0);
-            _closeButton.Click += delegate { Close(); };
-
-            _restoreButton = Ui.Button("Восстановить", true);
-            _restoreButton.Margin = Ui.Pad(8, 0, 0, 0);
-            _restoreButton.Font = Ui.BoldFont;
-            _restoreButton.Click += OnRestore;
-
-            buttons.Controls.Add(_closeButton);
-            buttons.Controls.Add(_restoreButton);
-
-            bottom.Controls.Add(quick, 0, 0);
-            bottom.SetColumnSpan(quick, 2);
-            bottom.Controls.Add(_progress, 0, 1);
-            bottom.SetColumnSpan(_progress, 2);
-            bottom.Controls.Add(_statusLabel, 0, 2);
-            bottom.Controls.Add(buttons, 1, 2);
-            bottom.RowCount = 3;
-
-            // Docking applies in reverse order of the collection, so fill goes first.
-            Controls.Add(split);
-            Controls.Add(bottom);
-            Controls.Add(top);
-
-            AcceptButton = _restoreButton;
-            Shown += delegate
+            // Footer: the result of the last action, the main button, and the one
+            // other thing a person may want here.
+            TableLayoutPanel foot = new TableLayoutPanel();
+            foot.Dock = DockStyle.Fill;
+            foot.AutoSize = true;
+            foot.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            foot.Margin = new Padding(0);
+            foot.Padding = Ui.Pad(28, 14, 28, 12);
+            foot.ColumnCount = 1;
+            foot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            foot.Paint += delegate(object s, PaintEventArgs e)
             {
-                try { split.SplitterDistance = (int)(split.Width * 0.42); }
-                catch { }
-                Ui.ForceToFront(this);
+                using (Pen pen = new Pen(Theme.Line, Math.Max(1, Ui.S(1))))
+                    e.Graphics.DrawLine(pen, 0, 0, foot.Width, 0);
             };
+
+            _status = Ui.Label("", Ui.BaseFont, Theme.Text);
+            _status.Dock = DockStyle.Fill;
+            _status.TextAlign = ContentAlignment.MiddleCenter;
+            _status.Margin = Ui.Pad(0, 0, 0, 12);
+            _status.Visible = false;
+
+            _mainButton = new FlatButton("", ButtonLook.Primary);
+            _mainButton.AutoSize = false;
+            _mainButton.Dock = DockStyle.Fill;
+            _mainButton.Height = Ui.S(48);
+            _mainButton.Click += OnMainButton;
+
+            _saveButton = new FlatButton("", ButtonLook.Quiet);
+            _saveButton.Anchor = AnchorStyles.None;
+            _saveButton.Margin = Ui.Pad(0, 6, 0, 0);
+            _saveButton.Click += delegate { SaveNow(); };
+
+            foot.Controls.Add(_status, 0, 0);
+            foot.Controls.Add(_mainButton, 0, 1);
+            foot.Controls.Add(_saveButton, 0, 2);
+
+            page.Controls.Add(head, 0, 0);
+            page.Controls.Add(_list, 0, 1);
+            page.Controls.Add(foot, 0, 2);
+            Controls.Add(page);
+
+            AcceptButton = _mainButton;
+            ActiveControl = _mainButton;
+            Shown += delegate { Ui.ForceToFront(this); };
         }
 
-        // ------------------------------------------------------------- snapshot list
-        private void LoadSnapshotList(string selectPath)
+        private void OnLanguageChanged(object sender, EventArgs e)
         {
-            _summaries = SnapshotStore.List();
-            _snapshotBox.Items.Clear();
-            foreach (SnapshotSummary summary in _summaries) _snapshotBox.Items.Add(summary);
+            ApplyLanguage();
+        }
 
-            if (_summaries.Count == 0)
+        private void ApplyLanguage()
+        {
+            Font = Ui.BaseFont;
+            _title.Font = Ui.TitleFont;
+            _title.Height = Ui.TitleFont.Height;
+            _title.Text = L.T("main.title");
+            _settingsButton.Text = L.T("main.settings");
+            _asOf.Font = Ui.BaseFont;
+            _asOf.Text = L.T("main.asOf");
+            _time.Font = Ui.BoldFont;
+            _time.AccessibleDescription = L.T("main.asOfHint");
+            _status.Font = Ui.BaseFont;
+            _mainButton.Font = Ui.ButtonFont;
+            _saveButton.Text = L.T("main.saveNow");
+            SetStatus(null);
+            Reload(_time.Selected == null ? null : _time.Selected.Path);
+        }
+
+        private void SetStatus(string text)
+        {
+            _status.Text = text ?? "";
+            _status.MaximumSize = new Size(ClientSize.Width - Ui.S(56), 0);
+            _status.Visible = !string.IsNullOrEmpty(text);
+        }
+
+        // ------------------------------------------------------------------- saves
+        private void Reload(string selectPath)
+        {
+            List<SnapshotSummary> items = SnapshotStore.List();
+            if (selectPath == null)
             {
-                _appsLabel.Text = "Окна программ";
-                _tabsLabel.Text = "Вкладки браузера";
-                _statusLabel.Text = "Снимков пока нет. Нажмите «Снять сейчас».";
-                _restoreButton.Enabled = false;
-                return;
+                SnapshotSummary preferred = SnapshotStore.Preferred(items);
+                if (preferred != null) selectPath = preferred.Path;
             }
 
-            int index = 0;
-            if (selectPath != null)
+            int index = items.Count > 0 ? 0 : -1;
+            for (int i = 0; i < items.Count; i++)
+                if (string.Equals(items[i].Path, selectPath, StringComparison.OrdinalIgnoreCase)) { index = i; break; }
+
+            _asOf.Visible = _time.Visible = items.Count > 0;
+            _saveButton.Visible = items.Count > 0;
+            _time.SetItems(items, index);
+        }
+
+        private void LoadSelected()
+        {
+            SnapshotSummary chosen = _time.Selected;
+            _snapshot = chosen == null ? null : SnapshotStore.Load(chosen.Path);
+            SetStatus(null);
+
+            List<CheckRow> rows = new List<CheckRow>();
+            _totalTabs = 0;
+            if (_snapshot != null)
             {
-                for (int i = 0; i < _summaries.Count; i++)
-                    if (string.Equals(_summaries[i].Path, selectPath, StringComparison.OrdinalIgnoreCase))
-                    { index = i; break; }
+                CheckRow apps = AppRows(_snapshot);
+                CheckRow tabs = TabRows(_snapshot);
+                if (apps.Children.Count > 0) rows.Add(apps);
+                if (tabs.Children.Count > 0) rows.Add(tabs);
+            }
+
+            if (chosen == null) _list.SetRows(rows, L.T("main.emptyTitle"), L.T("main.emptyText"));
+            else _list.SetRows(rows, L.T("main.emptySnapshot"), null);
+            LoadIcons(rows);
+            UpdateButton();
+        }
+
+        private static CheckRow AppRows(SnapshotData snapshot)
+        {
+            List<CheckRow> items = new List<CheckRow>();
+            int usable = 0;
+            foreach (WindowEntry entry in snapshot.Windows)
+            {
+                if (entry.IsBrowser) continue;
+                CheckRow row = AppRow(entry);
+                if (row.Enabled) usable++;
+                items.Add(row);
+            }
+            // What cannot be opened goes last, the rest by name.
+            items.Sort(delegate(CheckRow a, CheckRow b)
+            {
+                if (a.Enabled != b.Enabled) return a.Enabled ? -1 : 1;
+                int byName = string.Compare(a.Text, b.Text, L.Culture, CompareOptions.IgnoreCase);
+                return byName != 0 ? byName : string.Compare(a.Note, b.Note, L.Culture, CompareOptions.IgnoreCase);
+            });
+
+            CheckRow section = new CheckRow(RowKind.Section, L.T("main.apps"), usable.ToString(L.Culture));
+            foreach (CheckRow item in items) section.Add(item);
+            return section;
+        }
+
+        private static CheckRow AppRow(WindowEntry entry)
+        {
+            string name, note;
+            if (!string.IsNullOrEmpty(entry.Folder))
+            {
+                name = Path.GetFileName(entry.Folder.TrimEnd('\\'));
+                if (string.IsNullOrEmpty(name)) name = entry.Folder;
+                note = L.T("row.folder") + "  ·  " + entry.Folder;
+            }
+            else if (entry.IsUwp)
+            {
+                name = entry.Title;
+                note = "";
             }
             else
             {
-                SnapshotSummary preferred = SnapshotStore.Preferred();
-                if (preferred != null)
-                    for (int i = 0; i < _summaries.Count; i++)
-                        if (string.Equals(_summaries[i].Path, preferred.Path, StringComparison.OrdinalIgnoreCase))
-                        { index = i; break; }
+                name = ProgramName(entry);
+                note = string.Equals(entry.Title, name, StringComparison.CurrentCultureIgnoreCase) ? "" : entry.Title;
             }
-            _snapshotBox.SelectedIndex = index;
+
+            CheckRow row = new CheckRow(RowKind.Item, name, note);
+            row.Tag = entry;
+            row.Tip = entry.Title;
+            if (!entry.Restorable)
+            {
+                row.Enabled = false;
+                row.State = CheckState.Unchecked;
+                row.Note = L.T("row.cannotOpen");
+            }
+            return row;
         }
 
-        private void OnSnapshotChanged(object sender, EventArgs e)
+        /// <summary>"Telegram Desktop" rather than "Telegram.exe".</summary>
+        private static string ProgramName(WindowEntry entry)
         {
-            if (_snapshotBox.SelectedIndex < 0) return;
-            LoadIntoTrees(_summaries[_snapshotBox.SelectedIndex].Path);
-        }
-
-        private void OnSnapshotNow(object sender, EventArgs e)
-        {
-            Cursor = Cursors.WaitCursor;
-            _snapNowButton.Enabled = false;
             try
             {
-                string path = SnapshotStore.Save(SnapshotStore.Create("manual", true, false));
-                LoadSnapshotList(path);
+                if (!string.IsNullOrEmpty(entry.ExePath) && !entry.ExePath.StartsWith(@"\\")
+                    && File.Exists(entry.ExePath))
+                {
+                    string described = FileVersionInfo.GetVersionInfo(entry.ExePath).FileDescription;
+                    if (!string.IsNullOrEmpty(described) && described.Trim().Length > 0) return described.Trim();
+                }
             }
-            catch (Exception ex)
+            catch { }
+            return string.IsNullOrEmpty(entry.ProcessName) ? entry.Title : entry.ProcessName;
+        }
+
+        private CheckRow TabRows(SnapshotData snapshot)
+        {
+            CheckRow section = new CheckRow(RowKind.Section, L.T("main.tabs"), "");
+            foreach (BrowserEntry browser in snapshot.Browsers)
             {
-                MessageBox.Show(this, "Не удалось сделать снимок:" + Environment.NewLine + ex.Message,
-                    Paths.DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                foreach (BrowserProfileEntry profile in browser.Profiles)
+                {
+                    foreach (BrowserWindowEntry window in profile.Windows)
+                    {
+                        CheckRow row = new CheckRow(RowKind.Item,
+                            browser.Profiles.Count > 1 ? browser.Name + "  ·  " + profile.Name : browser.Name, "");
+                        row.Tag = browser;
+                        List<string> titles = new List<string>();
+                        foreach (TabEntry tab in window.Tabs)
+                        {
+                            if (!tab.IsRestorable) continue;
+                            string title = string.IsNullOrEmpty(tab.Title) ? tab.Url : tab.Title;
+                            titles.Add(title);
+                            CheckRow child = row.Add(new CheckRow(RowKind.Tab, title,
+                                tab.Pinned ? L.T("row.pinned") : ""));
+                            child.Tip = tab.Url;
+                            child.Tag = Restorer.TabKey(browser, profile, window, tab);
+                        }
+                        if (row.Children.Count == 0) continue;
+
+                        _totalTabs += row.Children.Count;
+                        row.Note = L.N("count.tabs", row.Children.Count) + Staleness(snapshot, profile)
+                            + "  ·  " + string.Join(", ", titles.ToArray());
+                        section.Add(row);
+                    }
+                }
             }
-            finally
+            section.Note = _totalTabs.ToString(L.Culture);
+            return section;
+        }
+
+        /// <summary>
+        /// A browser that has not been used for days still has its old tabs on disk.
+        /// Say so, or they look like tabs from the chosen moment.
+        /// </summary>
+        private static string Staleness(SnapshotData snapshot, BrowserProfileEntry profile)
+        {
+            DateTime stamp;
+            if (string.IsNullOrEmpty(profile.SessionFileUtc) ||
+                !DateTime.TryParse(profile.SessionFileUtc, null, DateTimeStyles.RoundtripKind, out stamp)) return "";
+            if ((snapshot.CreatedLocal - stamp.ToLocalTime()).TotalDays < 1) return "";
+            return "  ·  " + L.N("time.daysAgo", (int)(DateTime.Now - stamp.ToLocalTime()).TotalDays);
+        }
+
+        /// <summary>Icons come from the shell and may be slow, so the list appears without them first.</summary>
+        private void LoadIcons(List<CheckRow> sections)
+        {
+            List<KeyValuePair<CheckRow, string>> wanted = new List<KeyValuePair<CheckRow, string>>();
+            foreach (CheckRow section in sections)
+                foreach (CheckRow row in section.Children)
+                {
+                    WindowEntry entry = row.Tag as WindowEntry;
+                    BrowserEntry browser = row.Tag as BrowserEntry;
+                    string source = entry != null ? ShellIcons.SourceFor(entry) : browser != null ? browser.ExePath : null;
+                    if (source != null) wanted.Add(new KeyValuePair<CheckRow, string>(row, source));
+                }
+            if (wanted.Count == 0) return;
+
+            int size = Ui.S(24);
+            InBackground(delegate
             {
-                _snapNowButton.Enabled = true;
-                Cursor = Cursors.Default;
+                foreach (KeyValuePair<CheckRow, string> pair in wanted)
+                    pair.Key.Icon = ShellIcons.Get(pair.Value, size);
+            }, delegate { _list.Invalidate(); });
+        }
+
+        // --------------------------------------------------------------- selection
+        private void Selection(out HashSet<string> windowKeys, out HashSet<string> tabKeys, out int apps)
+        {
+            windowKeys = new HashSet<string>();
+            tabKeys = new HashSet<string>();
+            apps = 0;
+            foreach (CheckRow row in _list.CheckedLeaves())
+            {
+                WindowEntry entry = row.Tag as WindowEntry;
+                string tab = row.Tag as string;
+                if (entry != null) { windowKeys.Add(entry.RowKey); apps++; }
+                else if (tab != null) tabKeys.Add(tab);
             }
+        }
+
+        private void UpdateButton()
+        {
+            if (_busy) return;
+            if (_time.Selected == null)
+            {
+                _mainButton.Text = L.T("main.saveNow");
+                _mainButton.Enabled = true;
+                return;
+            }
+
+            HashSet<string> windowKeys, tabKeys;
+            int apps;
+            Selection(out windowKeys, out tabKeys, out apps);
+            string appsText = L.N("open.apps", apps), tabsText = L.N("open.tabs", tabKeys.Count);
+            _mainButton.Enabled = apps + tabKeys.Count > 0;
+            _mainButton.Text =
+                apps > 0 && tabKeys.Count > 0 ? L.T("main.openBoth", appsText, tabsText)
+                : apps > 0 ? L.T("main.openOne", appsText)
+                : tabKeys.Count > 0 ? L.T("main.openOne", tabsText)
+                : L.T("main.openNothing");
+        }
+
+        private void OnMainButton(object sender, EventArgs e)
+        {
+            if (_busy) return;
+            if (_time.Selected == null) SaveNow();
+            else Restore();
         }
 
         private void OnSettings(object sender, EventArgs e)
         {
-            using (SettingsForm dialog = new SettingsForm())
-            {
-                dialog.ShowDialog(this);
-            }
+            using (SettingsForm dialog = new SettingsForm()) dialog.ShowDialog(this);
         }
 
-        // -------------------------------------------------------------------- trees
-        private void LoadIntoTrees(string path)
-        {
-            _snapshot = SnapshotStore.Load(path);
-            if (_snapshot == null) return;
-
-            _suppressCheck = true;
-            _appsTree.BeginUpdate();
-            _tabsTree.BeginUpdate();
-            _appsTree.Nodes.Clear();
-            _tabsTree.Nodes.Clear();
-
-            _totalWindows = 0;
-            List<WindowEntry> apps = new List<WindowEntry>();
-            foreach (WindowEntry entry in _snapshot.Windows)
-                if (!entry.IsBrowser) apps.Add(entry);
-            apps.Sort(delegate(WindowEntry a, WindowEntry b)
-            {
-                int byProcess = string.Compare(a.ProcessName, b.ProcessName, StringComparison.CurrentCultureIgnoreCase);
-                return byProcess != 0 ? byProcess
-                    : string.Compare(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase);
-            });
-
-            foreach (WindowEntry entry in apps)
-            {
-                string suffix;
-                if (!string.IsNullOrEmpty(entry.Folder)) suffix = "  ·  папка";
-                else if (entry.IsUwp) suffix = "  ·  приложение Microsoft Store";
-                else suffix = "  ·  " + entry.ProcessName;
-                if (entry.Minimized) suffix += "  (свёрнуто)";
-
-                TreeNode node = new TreeNode(entry.Title + suffix);
-                node.Tag = entry;
-                if (entry.Restorable)
-                {
-                    node.Checked = true;
-                    _totalWindows++;
-                }
-                else
-                {
-                    node.ForeColor = Color.Gray;
-                    node.Text += "  (запустить не получится)";
-                }
-                _appsTree.Nodes.Add(node);
-            }
-            _appsLabel.Text = "Окна программ (" + _totalWindows + ")";
-
-            _totalTabs = 0;
-            foreach (BrowserEntry browser in _snapshot.Browsers)
-            {
-                TreeNode browserNode = new TreeNode(browser.Name);
-                browserNode.Checked = true;
-
-                foreach (BrowserProfileEntry profile in browser.Profiles)
-                {
-                    string age = "";
-                    DateTime stamp;
-                    if (!string.IsNullOrEmpty(profile.SessionFileUtc) &&
-                        DateTime.TryParse(profile.SessionFileUtc, null, DateTimeStyles.RoundtripKind, out stamp))
-                        age = "  ·  данные " + Ui.Age(stamp.ToLocalTime());
-
-                    TreeNode profileNode = new TreeNode(string.Format(
-                        "Профиль «{0}» — {1} {2}, {3} {4}{5}",
-                        profile.Name,
-                        profile.WindowCount, Ui.Plural(profile.WindowCount, "окно", "окна", "окон"),
-                        profile.TabCount, Ui.Plural(profile.TabCount, "вкладка", "вкладки", "вкладок"),
-                        age));
-                    profileNode.Checked = true;
-
-                    int number = 0;
-                    foreach (BrowserWindowEntry window in profile.Windows)
-                    {
-                        number++;
-                        TreeNode windowNode = new TreeNode(string.Format("Окно {0} — {1} {2}",
-                            number, window.TabCount,
-                            Ui.Plural(window.TabCount, "вкладка", "вкладки", "вкладок")));
-                        windowNode.Checked = true;
-
-                        foreach (TabEntry tab in window.Tabs)
-                        {
-                            string caption = string.IsNullOrEmpty(tab.Title) ? tab.Url : tab.Title;
-                            if (caption.Length > 110) caption = caption.Substring(0, 110) + "…";
-                            if (tab.Pinned) caption = "[закр.] " + caption;
-
-                            TreeNode tabNode = new TreeNode(caption);
-                            tabNode.ToolTipText = tab.Url;
-                            tabNode.Tag = Restorer.TabKey(browser, profile, window, tab);
-                            tabNode.Checked = true;
-                            if (!tab.IsRestorable)
-                            {
-                                tabNode.Checked = false;
-                                tabNode.ForeColor = Color.Gray;
-                            }
-                            else _totalTabs++;
-                            windowNode.Nodes.Add(tabNode);
-                        }
-                        profileNode.Nodes.Add(windowNode);
-                    }
-                    browserNode.Nodes.Add(profileNode);
-                }
-                _tabsTree.Nodes.Add(browserNode);
-                browserNode.Expand();
-                foreach (TreeNode child in browserNode.Nodes) child.Expand();
-            }
-            _tabsLabel.Text = "Вкладки браузера (" + _totalTabs + ")";
-
-            // Expanding scrolls the view; put both lists back at the top.
-            if (_appsTree.Nodes.Count > 0) _appsTree.TopNode = _appsTree.Nodes[0];
-            if (_tabsTree.Nodes.Count > 0) _tabsTree.TopNode = _tabsTree.Nodes[0];
-
-            _appsTree.EndUpdate();
-            _tabsTree.EndUpdate();
-            _suppressCheck = false;
-            UpdateStatus();
-        }
-
-        private void OnAfterCheck(object sender, TreeViewEventArgs e)
-        {
-            if (_suppressCheck || e.Action == TreeViewAction.Unknown) return;
-            _suppressCheck = true;
-            try
-            {
-                SetSubtree(e.Node, e.Node.Checked);
-                TreeNode parent = e.Node.Parent;
-                while (parent != null)
-                {
-                    bool any = false;
-                    foreach (TreeNode child in parent.Nodes) if (child.Checked) { any = true; break; }
-                    parent.Checked = any;
-                    parent = parent.Parent;
-                }
-            }
-            finally { _suppressCheck = false; }
-            UpdateStatus();
-        }
-
-        private static void SetSubtree(TreeNode node, bool value)
-        {
-            foreach (TreeNode child in node.Nodes)
-            {
-                child.Checked = value;
-                SetSubtree(child, value);
-            }
-        }
-
-        private void SetAll(bool apps, bool tabs)
-        {
-            _suppressCheck = true;
-            _appsTree.BeginUpdate();
-            _tabsTree.BeginUpdate();
-            foreach (TreeNode node in _appsTree.Nodes)
-            {
-                WindowEntry entry = node.Tag as WindowEntry;
-                if (apps && entry != null && !entry.Restorable) continue;
-                node.Checked = apps;
-            }
-            foreach (TreeNode node in _tabsTree.Nodes)
-            {
-                node.Checked = tabs;
-                SetSubtree(node, tabs);
-            }
-            _appsTree.EndUpdate();
-            _tabsTree.EndUpdate();
-            _suppressCheck = false;
-            UpdateStatus();
-        }
-
-        private void CollectSelection(out HashSet<string> windowKeys, out HashSet<string> tabKeys)
-        {
-            windowKeys = new HashSet<string>();
-            tabKeys = new HashSet<string>();
-            foreach (TreeNode node in _appsTree.Nodes)
-            {
-                WindowEntry entry = node.Tag as WindowEntry;
-                if (node.Checked && entry != null) windowKeys.Add(entry.RowKey);
-            }
-            foreach (TreeNode browserNode in _tabsTree.Nodes)
-                foreach (TreeNode profileNode in browserNode.Nodes)
-                    foreach (TreeNode windowNode in profileNode.Nodes)
-                        foreach (TreeNode tabNode in windowNode.Nodes)
-                        {
-                            string key = tabNode.Tag as string;
-                            if (tabNode.Checked && key != null) tabKeys.Add(key);
-                        }
-        }
-
-        private void UpdateStatus()
+        // ----------------------------------------------------------------- actions
+        private void SaveNow()
         {
             if (_busy) return;
-            HashSet<string> windowKeys, tabKeys;
-            CollectSelection(out windowKeys, out tabKeys);
-            _statusLabel.Text = string.Format(
-                "Выбрано: окон программ — {0} из {1}, вкладок — {2} из {3}",
-                windowKeys.Count, _totalWindows, tabKeys.Count, _totalTabs);
-            _restoreButton.Enabled = windowKeys.Count + tabKeys.Count > 0;
+            SetBusy(true, L.T("main.saving"));
+            string path = null;
+            InBackground(delegate
+            {
+                path = SnapshotStore.Save(SnapshotStore.Create("manual", true, false));
+            },
+            delegate(Exception failure)
+            {
+                SetBusy(false, null);
+                if (failure != null)
+                {
+                    Log.Error("manual snapshot failed", failure);
+                    SetStatus(L.T("main.saveFailed", failure.Message));
+                    return;
+                }
+                Reload(path);
+                SnapshotSummary saved = _time.Selected;
+                if (saved != null) SetStatus(L.T("main.saved", saved.CountsText));
+            });
         }
 
-        // ------------------------------------------------------------------ restore
-        private void OnRestore(object sender, EventArgs e)
+        private void Restore()
         {
-            if (_snapshot == null || _busy) return;
-
+            if (_snapshot == null) return;
             HashSet<string> windowKeys, tabKeys;
-            CollectSelection(out windowKeys, out tabKeys);
-            if (windowKeys.Count + tabKeys.Count == 0) return;
+            int apps;
+            Selection(out windowKeys, out tabKeys, out apps);
+            if (apps + tabKeys.Count == 0) return;
 
             RestoreOptions options = new RestoreOptions();
             options.RestoreWindows = windowKeys.Count > 0;
@@ -486,28 +448,27 @@ namespace SessionRestore
             options.AllTabsChosen = tabKeys.Count == _totalTabs;
             options.TabKeys = options.AllTabsChosen ? null : tabKeys;
 
-            SetBusy(true);
+            SetBusy(true, L.T("run.looking"));
             SnapshotData snapshot = _snapshot;
-            Thread worker = new Thread(delegate()
+            RestoreResult result = null;
+            InBackground(delegate { result = Restorer.Run(snapshot, options, ReportProgress); },
+            delegate(Exception failure)
             {
-                RestoreResult result = null;
-                Exception failure = null;
-                try
+                SetBusy(false, null);
+                if (failure != null)
                 {
-                    result = Restorer.Run(snapshot, options, delegate(string text, int percent)
-                    {
-                        ReportProgress(text, percent);
-                    });
+                    Log.Error("restore failed", failure);
+                    SetStatus(L.T("common.error", failure.Message));
+                    return;
                 }
-                catch (Exception ex) { failure = ex; Log.Error("restore failed", ex); }
-
-                RestoreResult finished = result;
-                Exception error = failure;
-                BeginInvoke((MethodInvoker)delegate { OnRestoreFinished(finished, error); });
+                string text = L.T("main.done", result.AppsLaunched, result.BrowserTabs);
+                if (result.AppsAlreadyOpen > 0) text += L.T("main.doneAlready", result.AppsAlreadyOpen);
+                if (result.AppsFailed > 0) text += L.T("main.doneFailed", result.AppsFailed);
+                SetStatus(text);
+                Log.Write(string.Format("restore done: {0} started, {1} already open, {2} failed, {3} tabs in {4} windows",
+                    result.AppsLaunched, result.AppsAlreadyOpen, result.AppsFailed,
+                    result.BrowserTabs, result.BrowserWindows));
             });
-            worker.IsBackground = true;
-            worker.SetApartmentState(ApartmentState.STA);
-            worker.Start();
         }
 
         private void ReportProgress(string text, int percent)
@@ -516,49 +477,46 @@ namespace SessionRestore
             {
                 BeginInvoke((MethodInvoker)delegate
                 {
-                    _statusLabel.Text = text;
-                    _progress.Value = Math.Max(0, Math.Min(100, percent));
+                    if (!_busy) return;
+                    _mainButton.Text = text;
+                    _mainButton.Progress = percent / 100.0;
                 });
             }
             catch { }
         }
 
-        private void SetBusy(bool busy)
+        private void SetBusy(bool busy, string text)
         {
             _busy = busy;
-            _progress.Visible = busy;
-            _progress.Value = 0;
-            _restoreButton.Enabled = !busy;
-            _snapNowButton.Enabled = !busy;
-            _snapshotBox.Enabled = !busy;
-            _allButton.Enabled = !busy;
-            _windowsOnlyButton.Enabled = !busy;
-            _tabsOnlyButton.Enabled = !busy;
-            _noneButton.Enabled = !busy;
-            _appsTree.Enabled = !busy;
-            _tabsTree.Enabled = !busy;
-            _settingsButton.Enabled = !busy;
+            _mainButton.Progress = busy ? 0 : -1;
+            _list.Enabled = _time.Enabled = _settingsButton.Enabled = _saveButton.Enabled = !busy;
+            _mainButton.Enabled = true;
+            if (busy)
+            {
+                SetStatus(null);
+                _mainButton.Text = text;
+            }
+            else UpdateButton();
         }
 
-        private void OnRestoreFinished(RestoreResult result, Exception failure)
+        /// <summary>
+        /// Runs work on its own STA thread (the shell needs one), then reports back here.
+        /// The window may be closed by then, in which case there is nobody to tell.
+        /// </summary>
+        private void InBackground(Action work, Action<Exception> done)
         {
-            SetBusy(false);
-            if (failure != null)
+            IntPtr unused = Handle;
+            Thread worker = new Thread(delegate()
             {
-                _statusLabel.Text = "Ошибка: " + failure.Message;
-                MessageBox.Show(this, failure.Message, Paths.DisplayName,
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            string summary = string.Format(
-                "Программы: запущено {0}, уже было открыто {1}{2}.   Браузер: окон {3}, вкладок {4}.",
-                result.AppsLaunched, result.AppsAlreadyOpen,
-                result.AppsFailed > 0 ? ", не удалось " + result.AppsFailed : "",
-                result.BrowserWindows, result.BrowserTabs);
-            _statusLabel.Text = summary;
-            Log.Write("restore done. " + summary);
-            UpdateStatus();
+                Exception failure = null;
+                try { work(); }
+                catch (Exception ex) { failure = ex; }
+                try { BeginInvoke((MethodInvoker)delegate { done(failure); }); }
+                catch { if (failure != null) Log.Error("background work failed", failure); }
+            });
+            worker.IsBackground = true;
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
         }
     }
 }

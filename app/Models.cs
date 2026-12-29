@@ -139,34 +139,45 @@ namespace SessionRestore
         public string FileName { get; set; }
         public DateTime CreatedLocal { get; set; }
         public string Reason { get; set; }
+        /// <summary>Only what can actually be opened again, the same numbers the window shows.</summary>
         public int WindowCount { get; set; }
         public int TabCount { get; set; }
 
+        /// <summary>"6 apps, 10 tabs", leaving out whichever there is none of.</summary>
+        public string CountsText
+        {
+            get
+            {
+                if (TabCount == 0) return L.N("count.apps", WindowCount);
+                if (WindowCount == 0) return L.N("count.tabs", TabCount);
+                return L.N("count.apps", WindowCount) + ", " + L.N("count.tabs", TabCount);
+            }
+        }
+
+        /// <summary>Empty for the ordinary timed saves, which need no explanation.</summary>
         public string ReasonText
         {
             get
             {
                 switch (Reason)
                 {
-                    case "shutdown": return "перед выключением";
-                    case "logon": return "при входе";
-                    case "periodic": return "автоматически";
-                    case "manual": return "вручную";
-                    case "install": return "при установке";
-                    default: return Reason;
+                    case "shutdown":
+                    case "logon":
+                    case "periodic":
+                    case "manual":
+                    case "install":
+                        return L.T("reason." + Reason);
+                    default:
+                        return Reason ?? "";
                 }
             }
-        }
-
-        public override string ToString()
-        {
-            return string.Format("{0}  ·  {1} окон, {2} вкладок  ·  {3}",
-                CreatedLocal.ToString("dd.MM.yyyy HH:mm"), WindowCount, TabCount, ReasonText);
         }
     }
 
     public class AppConfig
     {
+        /// <summary>"ru", "en", "zh", or null to follow Windows.</summary>
+        public string Language { get; set; }
         public int SnapshotIntervalMinutes { get; set; }
         public int KeepSnapshots { get; set; }
         public bool SaveOnShutdown { get; set; }

@@ -1,94 +1,96 @@
 # WinSessionRestore
 
-*Restores your Windows desktop session — application windows and browser tabs —
-after a reboot. Windows 10/11, no dependencies, no administrator rights.*
+**English** · [Русский](README.ru.md)
 
-Возвращает окна программ и вкладки браузера после перезагрузки Windows.
+Brings your app windows and browser tabs back after Windows restarts.
 
-Перед выключением программа запоминает, что было открыто. После перезагрузки вы
-открываете её, нажимаете **Восстановить** — и всё возвращается: программы, папки
-Проводника, окна браузера со своими вкладками, каждое на прежнем месте и прежнего
-размера.
+<img src="docs/window-en.png" width="420" alt="The SessionRestore window: a list of apps and browser tabs with one button to open them">
 
-Можно восстанавливать выборочно: **только окна**, **только вкладки**, или отметить
-галочками отдельные окна и отдельные вкладки.
+Before shutdown the program remembers what was open. After the restart you open it,
+press the big button, and everything comes back: apps, File Explorer folders, browser
+windows with their tabs, each at its old place and size.
+
+You don't have to bring back everything. Untick a whole section (Apps or Browser
+tabs), a single window or a single tab. The button always says what is about to open.
+The moment to go back to is chosen under the title.
+
+The interface is in English, Russian and Simplified Chinese. It follows Windows, and
+you can change it in Settings.
 
 ---
 
-## Установка
+## Installation
 
-Скачайте **[SessionRestoreSetup.exe](../../releases/latest)** и запустите.
-Больше ничего не нужно:
+Download **[SessionRestoreSetup.exe](../../releases/latest)** and run it.
+Nothing else is needed:
 
-- права администратора не требуются — программа ставится только для вас;
-- ничего доустанавливать не надо: ни .NET, ни Python;
-- вся программа — один файл на 95 КБ.
+- no administrator rights: the program is installed just for you;
+- nothing extra to install, neither .NET nor Python;
+- the whole setup is one file of about 330 KB.
 
-В окне установки можно выбрать папку, автозапуск, сохранение снимка перед
-выключением и ярлык на рабочем столе. Кнопка **Удалить** появляется там же, если
-программа уже установлена.
+The setup window lets you choose the language, the folder, starting with Windows,
+saving windows before shutdown and a desktop shortcut. If the program is already
+installed, an **Uninstall** button appears there too.
 
-**Требования:** Windows 10 или 11.
+**Requirements:** Windows 10 or 11.
 
-### Тихая установка
+### Silent installation
 
 ```
 SessionRestoreSetup.exe --silent
 ```
 
-Ключи: `--dir=<путь>`, `--no-autostart`, `--no-shutdown-save`, `--no-shortcut`,
-`--no-start`, `--uninstall`, `--purge` (удалить вместе со снимками).
+Options: `--dir=<path>`, `--no-autostart`, `--no-shutdown-save`, `--no-shortcut`,
+`--no-start`, `--lang=ru|en|zh`, `--uninstall`, `--purge` (also delete the snapshots).
 
 ---
 
-## Как это работает
+## How it works
 
-Программа живёт в области уведомлений и делает три вещи:
+The program lives next to the clock and does three things:
 
-1. **Каждые 5 минут** записывает, какие окна открыты и где они стоят.
-2. **Перед выключением** Windows сообщает программе о завершении работы, и та
-   успевает дописать последний снимок.
-3. **При входе в систему** считывает вкладки браузера и объединяет их со списком
-   окон из снимка, сделанного перед выключением.
+1. **Every 5 minutes** it records which windows are open and where they are.
+2. **Before shutdown** Windows tells the program that it is about to close, and the
+   program has time to write one last snapshot.
+3. **When you sign in** it reads the browser tabs and combines them with the window
+   list from the snapshot made before shutdown.
 
-Третий шаг устроен так не случайно. Пока браузер работает, его файл сессии
-заблокирован — прочитать список вкладок на ходу нельзя. Зато после выключения
-этот файл остаётся на диске в полном виде, и при следующем входе, пока браузер
-ещё не запустился, его можно прочитать целиком.
+There is a reason for the third step. While the browser is running, its session file
+is locked, so the list of tabs cannot be read on the fly. After shutdown the complete
+file stays on disk, and at the next sign-in it can be read in full until the browser
+starts.
 
-### Что именно возвращается
+### What exactly comes back
 
-| Тип окна | Как возвращается |
+| Window | How it is brought back |
 | --- | --- |
-| Обычные программы | Запуск исполняемого файла с исходными аргументами |
-| Окна Проводника | Каждая папка открывается своим окном |
-| Приложения из Microsoft Store | Через `AppUserModelID` — работает и для свёрнутых |
-| Блокнот Windows 11 | Путь к документу извлекается из временного токена сеанса |
-| Вкладки и окна браузера | Штатным восстановлением сеанса либо списком ссылок |
+| Ordinary apps | The program is started with its original arguments |
+| File Explorer windows | Each folder opens in its own window |
+| Microsoft Store apps | Through `AppUserModelID`, which works for minimized ones too |
+| Windows 11 Notepad | The document path is recovered from a temporary session token |
+| Browser windows and tabs | By the browser's own session restore, or from the list of links |
 
-Положение, размер и состояние окна (развёрнуто, свёрнуто, обычное) возвращаются
-после запуска программы: сначала программа открывается сама, потом окно
-переставляется на записанное место.
+Position, size and state (maximized, minimized, normal) are restored after the
+program has started: first it opens by itself, then its window is moved into place.
 
-Поддерживаются браузеры на основе Chromium: Chrome, Edge, Brave, Yandex, Vivaldi,
-Opera — включая несколько профилей в каждом.
+Chromium-based browsers are supported: Chrome, Edge, Brave, Yandex, Vivaldi and
+Opera, including several profiles in each.
 
-### Два способа вернуть вкладки
+### Two ways to bring tabs back
 
-- **Штатный** (по умолчанию). Браузер запускается с ключом `--restore-last-session`
-  и сам восстанавливает все окна, порядок вкладок, закреплённые вкладки и историю
-  переходов. Вкладки грузятся по мере обращения, поэтому даже 60 вкладок не
-  создают нагрузки. Применяется, когда выбраны все вкладки профиля и браузер ещё
-  не запущен.
-- **По списку ссылок.** Если отмечена только часть вкладок или браузер уже открыт.
-  Для каждого сохранённого окна открывается новое окно с нужными адресами.
-  История переходов при этом теряется, а вкладки грузятся сразу.
+- **By the browser itself** (default). The browser starts with
+  `--restore-last-session` and restores all windows, the tab order, pinned tabs and
+  page history. Tabs load when you open them, so even 60 tabs cause no load. Used when
+  all tabs are selected and the browser is not running yet.
+- **From the list of links.** Used when only some tabs are selected or the browser is
+  already open. Each saved window opens as a new window with the right addresses. Page
+  history is lost, and all tabs load at once.
 
 ---
 
-## Командная строка
+## Command line
 
-Программа умеет работать без интерфейса — удобно для скриптов.
+The program also works without its window, which is handy for scripts.
 
 ```
 SessionRestore.exe --snapshot --reason=before-update
@@ -96,99 +98,107 @@ SessionRestore.exe --restore --mode=windows
 SessionRestore.exe --restore --dry-run
 ```
 
-| Ключ | Что делает |
+| Option | What it does |
 | --- | --- |
-| `--tray` | Работать в фоне (так её запускает автозапуск) |
-| `--snapshot` | Записать снимок и выйти |
-| `--restore` | Восстановить последний снимок |
-| `--mode=all\|windows\|tabs` | Что именно восстановить |
-| `--snapshot=<путь>` | Взять конкретный снимок |
-| `--dry-run` | Показать план, ничего не запуская |
+| `--tray` | Run in the background (this is how autostart runs it) |
+| `--snapshot` | Save a snapshot and exit |
+| `--restore` | Restore the latest snapshot |
+| `--mode=all\|windows\|tabs` | What to restore |
+| `--snapshot=<path>` | Use a specific snapshot |
+| `--dry-run` | Show the plan without opening anything |
 
 ---
 
-## Где что лежит
+## Where things are
 
 ```
-%LOCALAPPDATA%\Programs\SessionRestore\   сама программа
+%LOCALAPPDATA%\Programs\SessionRestore\   the program itself
 %LOCALAPPDATA%\SessionRestore\
-├── snapshots\    снимки в формате JSON, хранятся последние 60
-├── logs\         журнал по месяцам
-└── settings.json настройки
+├── snapshots\    snapshots as JSON, the latest 60 are kept
+├── logs\         one log per month
+└── settings.json settings
 ```
 
-Снимок — обычный читаемый JSON. Его можно открыть и достать оттуда ссылки руками,
-если захочется.
+A snapshot is ordinary readable JSON. You can open it and copy links out by hand.
 
 ---
 
-## Настройки
+## Settings
 
-Открываются кнопкой **Настройки** в окне программы или из меню в трее.
+Open them with the **Settings** button in the window or from the menu of the icon next
+to the clock.
 
-| Параметр | По умолчанию |
+| Setting | Default |
 | --- | --- |
-| Запускать вместе с Windows | включено |
-| Сохранять снимок при выключении | включено |
-| Возвращать окна на прежние места и размеры | включено |
-| Восстанавливать вкладки средствами браузера | включено |
-| Снимок каждые, минут | 5 |
-| Сколько снимков хранить | 60 |
+| Language | same as Windows |
+| Start with Windows | on |
+| Save windows before shutdown | on |
+| Put windows back where they were | on |
+| Let the browser restore its tabs | on |
+| Save every, minutes | 5 |
+| Number of saves to keep | 60 |
 
-Тонкие настройки — списки исключений `ExcludeProcesses` и `ExcludeTitlePatterns` —
-правятся в `settings.json`. Шаблоны заголовков поддерживают `*` и `?`.
-
----
-
-## Ограничения
-
-- **Выключение по питанию.** Если компьютер обесточен, последние изменения вкладок
-  могут не попасть в снимок. При обычной перезагрузке этого не происходит: файл
-  сессии браузера на диске к тому моменту уже полный.
-- **Программы с правами администратора** записываются, но при восстановлении
-  появится запрос UAC.
-- **Несколько окон одной программы** различаются по заголовку. Если программа
-  держит все окна в одном процессе с одинаковой командной строкой (например,
-  Блокнот Windows 11 с вкладками), вернётся одно окно.
-- **Приватные окна браузера** в файл сессии не пишутся и не восстанавливаются.
-- **Окна Проводника** для мест без пути на диске (например, «Этот компьютер»)
-  открываются просто как окно Проводника.
+The exclusion lists `ExcludeProcesses` and `ExcludeTitlePatterns` are edited in
+`settings.json`. Title patterns support `*` and `?`.
 
 ---
 
-## Сборка из исходников
+## Limitations
 
-Нужен только Windows — компилятор C# входит в состав .NET Framework, который
-установлен в системе.
+- **Power loss.** If the computer loses power, the latest tab changes may not make it
+  into the snapshot. This does not happen on a normal restart: by then the browser's
+  session file on disk is complete.
+- **Programs running as administrator** are recorded, but restoring them brings up a
+  UAC prompt.
+- **Several windows of one program** are told apart by title. If a program keeps all
+  its windows in one process with the same command line (Windows 11 Notepad with tabs,
+  for example), one window comes back.
+- **Private browser windows** are not written to the session file and are not restored.
+- **File Explorer windows** for places without a path on disk (such as This PC) open as
+  a plain File Explorer window.
+
+---
+
+## Building from source
+
+All you need is Windows: the C# compiler is part of the .NET Framework that comes with
+the system.
 
 ```
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Собирается в `dist\`: `SessionRestore.exe` и `SessionRestoreSetup.exe`.
-Приложение встраивается в установщик как ресурс, поэтому распространять достаточно
-один файл установщика.
+This builds `SessionRestore.exe` and `SessionRestoreSetup.exe` into `dist\`. The
+program is embedded in the setup, so the setup is the only file you need to share.
 
-### Устройство кода
+### Source files
 
-| Файл | Назначение |
+| File | Purpose |
 | --- | --- |
-| `Native.cs` | Работа с окнами через WinAPI, чтение `AppUserModelID` |
-| `WindowScanner.cs` | Сбор списка открытых окон |
-| `SnssReader.cs` | Разбор файлов сессий Chromium (формат SNSS) |
-| `BrowserScanner.cs` | Поиск браузеров и их профилей |
-| `SnapshotStore.cs` | Создание, чтение и очистка снимков |
-| `Restorer.cs` | Запуск программ и возврат окон на места |
-| `TrayAgent.cs` | Фоновая работа, таймер, перехват выключения |
-| `MainForm.cs` | Главное окно |
-| `SetupForm.cs`, `Installer.cs` | Установщик |
+| `Native.cs` | Windows API calls, reading `AppUserModelID` |
+| `WindowScanner.cs` | Collects the list of open windows |
+| `SnssReader.cs` | Reads Chromium session files (the SNSS format) |
+| `BrowserScanner.cs` | Finds browsers and their profiles |
+| `SnapshotStore.cs` | Creates, reads and cleans up snapshots |
+| `Restorer.cs` | Starts programs and puts windows in place |
+| `TrayAgent.cs` | Background work, timer, shutdown handling |
+| `MainForm.cs` | Main window |
+| `CheckList.cs`, `TimePicker.cs` | The list with check boxes and the time picker |
+| `Ui.cs` | Colours, fonts and buttons shared by all windows |
+| `Lang.cs` | All texts in all languages |
+| `SetupForm.cs`, `Installer.cs` | Setup |
 
-Формат SNSS — это журнал команд: браузер дописывает в него записи о вкладках и
-окнах. `SnssReader` проигрывает журнал заново и собирает итоговое состояние,
-отбрасывая закрытые вкладки.
+SNSS is a log of commands: the browser keeps appending records about tabs and windows.
+`SnssReader` replays the log and arrives at the final state, leaving out closed tabs.
+
+### Adding a language
+
+All texts are in `app/Lang.cs`, one line per phrase. Add the language code and name at
+the top of the file, a column to every `Add(...)` line, and a plural rule in
+`PluralForm`.
 
 ---
 
-## Лицензия
+## License
 
-MIT — см. [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

@@ -15,6 +15,9 @@ namespace SessionRestore
         public bool CreateDesktopShortcut { get; set; }
         public bool StartNow { get; set; }
         public int SnapshotIntervalMinutes { get; set; }
+        /// <summary>False leaves the language that is already in the settings.</summary>
+        public bool SetLanguage { get; set; }
+        public string Language { get; set; }
     }
 
     /// <summary>
@@ -63,47 +66,49 @@ namespace SessionRestore
         {
             if (report == null) report = delegate { };
 
-            report("Останавливаю запущенную копию…");
+            report(L.T("setup.stopping"));
             StopRunningApp();
 
-            report("Копирую файлы…");
+            report(L.T("setup.copying"));
             Directory.CreateDirectory(options.TargetDir);
             string exePath = InstalledExePath(options.TargetDir);
             ExtractApp(exePath);
 
-            report("Сохраняю настройки…");
+            report(L.T("setup.settings"));
             Paths.EnsureDataDirs();
             AppConfig config = Settings.Load();
             config.SaveOnShutdown = options.SaveOnShutdown;
             config.StartWithWindows = options.StartWithWindows;
             if (options.SnapshotIntervalMinutes > 0)
                 config.SnapshotIntervalMinutes = options.SnapshotIntervalMinutes;
+            if (options.SetLanguage) config.Language = options.Language;
             Settings.Save(config);
 
-            report("Настраиваю автозапуск…");
             if (options.StartWithWindows) Autostart.Enable(exePath);
             else Autostart.Disable();
 
-            report("Создаю ярлыки…");
-            CreateShortcut(StartMenuShortcutPath(), exePath, "Восстановление окон и вкладок после перезагрузки");
+            report(L.T("setup.shortcuts"));
+            CreateShortcut(StartMenuShortcutPath(), exePath, L.T("app.tagline"));
             if (options.CreateDesktopShortcut)
-                CreateShortcut(DesktopShortcutPath(), exePath, "Восстановление окон и вкладок после перезагрузки");
+                CreateShortcut(DesktopShortcutPath(), exePath, L.T("app.tagline"));
             else
                 DeleteQuietly(DesktopShortcutPath());
+            // Explorer caches icons; without this an update keeps showing the old one.
+            Native.SHChangeNotify(Native.SHCNE_ASSOCCHANGED, 0, IntPtr.Zero, IntPtr.Zero);
 
-            report("Делаю первый снимок…");
+            report(L.T("setup.firstSave"));
             try { SnapshotStore.Capture("install", true, false, true); }
             catch (Exception ex) { Log.Error("first snapshot failed", ex); }
 
             if (options.StartNow)
             {
-                report("Запускаю программу…");
+                report(L.T("setup.starting"));
                 try { Process.Start(exePath, "--tray"); }
                 catch (Exception ex) { Log.Error("could not start the app", ex); }
             }
 
             Log.Write("installed to " + options.TargetDir);
-            report("Готово");
+            report(L.T("run.done"));
         }
 
         /// <summary>The setup carries the application inside it as a resource.</summary>
@@ -118,7 +123,7 @@ namespace SessionRestore
                     string sibling = Path.Combine(
                         Path.GetDirectoryName(self.Location) ?? ".", AppExeName);
                     if (!File.Exists(sibling))
-                        throw new FileNotFoundException("Не найден файл программы " + AppExeName);
+                        throw new FileNotFoundException(L.T("setup.missingApp", AppExeName));
                     File.Copy(sibling, exePath, true);
                     return;
                 }
@@ -179,22 +184,20 @@ namespace SessionRestore
         {
             if (report == null) report = delegate { };
 
-            report("Останавливаю программу…");
+            report(L.T("setup.stopping"));
             StopRunningApp();
 
-            report("Убираю автозапуск и ярлыки…");
+            report(L.T("setup.removing"));
             Autostart.Disable();
             DeleteQuietly(StartMenuShortcutPath());
             DeleteQuietly(DesktopShortcutPath());
 
             if (!keepSnapshots)
             {
-                report("Удаляю снимки и журналы…");
                 try { if (Directory.Exists(Paths.DataDir)) Directory.Delete(Paths.DataDir, true); }
                 catch (Exception ex) { Log.Warn("could not remove data: " + ex.Message); }
             }
 
-            report("Удаляю файлы программы…");
             // The folder may hold the exe we are about to orphan, so let a detached
             // shell command remove it a moment after this process exits.
             try
@@ -211,7 +214,7 @@ namespace SessionRestore
             }
             catch (Exception ex) { Log.Warn("could not schedule folder removal: " + ex.Message); }
 
-            report("Готово");
+            report(L.T("run.done"));
         }
     }
 }

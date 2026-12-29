@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -36,18 +37,14 @@ namespace SessionRestore
             ListenForShowRequests();
 
             _icon = new NotifyIcon();
-            _icon.Icon = Ui.AppIcon();
-            _icon.Text = "SessionRestore — сеанс записывается";
+            _icon.Icon = Ui.AppIcon(SystemInformation.SmallIconSize);
+            _icon.MouseClick += delegate(object s, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left) ShowMainWindow();
+            };
+            BuildMenu(null, null);
+            L.Changed += BuildMenu;
             _icon.Visible = true;
-            _icon.DoubleClick += delegate { ShowMainWindow(); };
-
-            ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("Восстановить сеанс…", null, delegate { ShowMainWindow(); });
-            menu.Items.Add("Сохранить снимок сейчас", null, delegate { CaptureAsync("manual", true, false); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Настройки…", null, delegate { ShowSettings(); });
-            menu.Items.Add("Выход", null, delegate { Shutdown(); });
-            _icon.ContextMenuStrip = menu;
 
             SystemEvents.SessionEnding += OnSessionEnding;
 
@@ -55,6 +52,21 @@ namespace SessionRestore
             RestartTimer();
 
             if (showWindow) ShowMainWindow();
+        }
+
+        private void BuildMenu(object sender, EventArgs e)
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.ShowImageMargin = false;
+            menu.Font = Ui.SmallFont;
+            ToolStripItem open = menu.Items.Add(L.T("tray.open"), null, delegate { ShowMainWindow(); });
+            open.Font = new Font(Ui.SmallFont, FontStyle.Bold);
+            menu.Items.Add(L.T("main.saveNow"), null, delegate { CaptureAsync("manual", true, false); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(L.T("main.settings"), null, delegate { ShowSettings(); });
+            menu.Items.Add(L.T("tray.exit"), null, delegate { Shutdown(); });
+            _icon.ContextMenuStrip = menu;
+            _icon.Text = L.T("tray.tip");
         }
 
         private void ListenForShowRequests()
@@ -184,6 +196,7 @@ namespace SessionRestore
             try
             {
                 SystemEvents.SessionEnding -= OnSessionEnding;
+                L.Changed -= BuildMenu;
                 if (_timer != null) _timer.Dispose();
                 if (_showRegistration != null) _showRegistration.Unregister(null);
                 if (_showRequest != null) _showRequest.Close();

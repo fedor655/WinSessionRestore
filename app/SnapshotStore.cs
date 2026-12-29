@@ -133,8 +133,13 @@ namespace SessionRestore
                     summary.CreatedLocal = data.CreatedLocal == DateTime.MinValue
                         ? file.LastWriteTime : data.CreatedLocal;
                     summary.Reason = data.Reason;
-                    summary.WindowCount = data.WindowCount;
-                    summary.TabCount = data.TabCount;
+                    foreach (WindowEntry window in data.Windows)
+                        if (!window.IsBrowser && window.Restorable) summary.WindowCount++;
+                    foreach (BrowserEntry browser in data.Browsers)
+                        foreach (BrowserProfileEntry profile in browser.Profiles)
+                            foreach (BrowserWindowEntry window in profile.Windows)
+                                foreach (TabEntry tab in window.Tabs)
+                                    if (tab.IsRestorable) summary.TabCount++;
                     result.Add(summary);
                 }
             }
@@ -161,7 +166,11 @@ namespace SessionRestore
         /// </summary>
         public static SnapshotSummary Preferred()
         {
-            List<SnapshotSummary> all = List();
+            return Preferred(List());
+        }
+
+        public static SnapshotSummary Preferred(List<SnapshotSummary> all)
+        {
             if (all.Count == 0) return null;
 
             DateTime booted = SystemInfo.BootTime();

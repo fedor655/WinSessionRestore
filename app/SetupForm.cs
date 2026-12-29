@@ -9,254 +9,249 @@ namespace SessionRestore
     /// <summary>The window of SessionRestoreSetup.exe.</summary>
     internal class SetupForm : Form
     {
-        private TextBox _folderBox;
-        private Button _browseButton, _installButton, _uninstallButton, _closeButton;
-        private CheckBox _autostart, _saveOnShutdown, _desktopShortcut, _startNow;
-        private Label _statusLabel, _headline, _subhead;
-        private ProgressBar _progress;
+        private readonly bool _wasInstalled;
+        private string _folder, _language;
+        private bool _wantAutostart = true, _wantShutdown = true, _wantShortcut = true, _wantStart = true;
+
+        private Label _folderLabel, _status;
+        private FlatButton _browseButton, _installButton, _uninstallButton;
+        private FlatCheck _autostart, _saveOnShutdown, _shortcut, _startNow;
+        private LanguageBox _languageBox;
         private bool _busy;
 
-        public SetupForm()
+        public SetupForm(string language)
         {
+            _folder = Paths.DefaultInstallDir;
+            _language = language;
+            _wasInstalled = Installer.IsInstalled(_folder);
+            if (_wasInstalled)
+            {
+                // Updating must not quietly switch back on what the user switched off.
+                _wantAutostart = Autostart.IsEnabled();
+                _wantShutdown = Settings.Current.SaveOnShutdown;
+                _wantShortcut = File.Exists(Installer.DesktopShortcutPath());
+            }
+            Ui.StyleForm(this);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
             Build();
-            RefreshMode();
+            Shown += delegate { Ui.ForceToFront(this); };
         }
 
         private void Build()
         {
-            Text = "Установка SessionRestore";
-            Icon = Ui.AppIcon();
+            SuspendLayout();
+            while (Controls.Count > 0) Controls[0].Dispose();
             Font = Ui.BaseFont;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            AutoScaleMode = AutoScaleMode.None;
-            ClientSize = Ui.Sz(600, 442);
+            Text = L.T("setup.title");
+            int width = Ui.S(424);
 
-            Panel banner = new Panel();
-            banner.Dock = DockStyle.Top;
-            banner.Height = Ui.S(78);
-            banner.BackColor = Color.FromArgb(0x1F, 0x4E, 0x79);
+            TableLayoutPanel column = new TableLayoutPanel();
+            column.AutoSize = true;
+            column.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            column.Padding = Ui.Pad(28, 24, 28, 18);
+            column.ColumnCount = 1;
+            column.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
 
-            _headline = new Label();
-            _headline.Text = "SessionRestore";
-            _headline.ForeColor = Color.White;
-            _headline.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
-            _headline.AutoSize = true;
-            _headline.Location = new Point(Ui.S(20), Ui.S(14));
-            banner.Controls.Add(_headline);
+            PictureBox icon = new PictureBox();
+            icon.Size = Ui.Sz(56, 56);
+            icon.Image = Ui.AppImage(icon.Width);
+            icon.Margin = Ui.Pad(0, 0, 0, 12);
 
-            _subhead = new Label();
-            _subhead.Text = "Возвращает окна и вкладки браузера после перезагрузки";
-            _subhead.ForeColor = Color.FromArgb(0xCF, 0xE2, 0xF3);
-            _subhead.AutoSize = true;
-            _subhead.Location = new Point(Ui.S(22), Ui.S(46));
-            banner.Controls.Add(_subhead);
+            _languageBox = new LanguageBox(_language);
+            _languageBox.AccessibleName = L.T("set.language");
+            _languageBox.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _languageBox.Margin = new Padding(0);
+            _languageBox.SelectionChangeCommitted += OnLanguage;
 
-            Panel body = new Panel();
-            body.Dock = DockStyle.Fill;
-            body.Padding = Ui.Pad(20, 16, 20, 8);
+            TableLayoutPanel top = Pair(width, icon, _languageBox);
+            top.Margin = new Padding(0);
+            column.Controls.Add(top);
 
-            // Coordinates below are relative to the body panel, which starts under
-            // the banner.
-            Label folderLabel = new Label();
-            folderLabel.Text = "Куда установить";
-            folderLabel.AutoSize = true;
-            folderLabel.Location = new Point(Ui.S(20), Ui.S(14));
+            column.Controls.Add(Ui.Label("SessionRestore", Ui.TitleFont, Theme.Text));
+            Label tagline = Ui.Label(L.T("app.tagline"), Ui.BaseFont, Theme.Muted);
+            tagline.Margin = Ui.Pad(0, 2, 0, 22);
+            column.Controls.Add(tagline);
 
-            _folderBox = new TextBox();
-            _folderBox.Text = Paths.DefaultInstallDir;
-            _folderBox.Location = new Point(Ui.S(20), Ui.S(36));
-            _folderBox.Size = Ui.Sz(430, 24);
+            _autostart = AddCheck(column, "set.autostart", "set.autostartHint", _wantAutostart);
+            _saveOnShutdown = AddCheck(column, "set.shutdown", null, _wantShutdown);
+            _shortcut = AddCheck(column, "setup.shortcut", null, _wantShortcut);
+            _startNow = AddCheck(column, "setup.startNow", null, _wantStart);
 
-            _browseButton = Ui.Button("Обзор…", false);
-            _browseButton.Location = new Point(Ui.S(458), Ui.S(34));
+            _folderLabel = Ui.Label(_folder, Ui.SmallFont, Theme.Muted);
+            _folderLabel.AutoSize = false;
+            _folderLabel.AutoEllipsis = true;
+            _folderLabel.AccessibleName = L.T("setup.folder") + ": " + _folder;
+            _folderLabel.Dock = DockStyle.Fill;
+            _folderLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _browseButton = new FlatButton(L.T("setup.browse"), ButtonLook.Quiet);
+            _browseButton.Anchor = AnchorStyles.Right;
             _browseButton.Click += OnBrowse;
+            TableLayoutPanel folder = Pair(width, _folderLabel, _browseButton);
+            folder.Margin = Ui.Pad(0, 4, 0, 14);
+            column.Controls.Add(folder);
 
-            _autostart = MakeCheck("Запускать вместе с Windows (нужно для автоматических снимков)", 76);
-            _saveOnShutdown = MakeCheck("Сохранять снимок перед выключением компьютера", 104);
-            _desktopShortcut = MakeCheck("Создать ярлык на рабочем столе", 132);
-            _startNow = MakeCheck("Запустить программу после установки", 160);
-            _autostart.Checked = true;
-            _saveOnShutdown.Checked = true;
-            _desktopShortcut.Checked = true;
-            _startNow.Checked = true;
-
-            Label note = new Label();
-            note.Text = "Права администратора не нужны: программа ставится только для вас.\r\n"
-                      + "Снимки и настройки хранятся в " + Paths.DataDir;
-            note.ForeColor = Color.Gray;
-            note.AutoSize = false;
-            note.Location = new Point(Ui.S(20), Ui.S(198));
-            note.Size = Ui.Sz(550, 44);
-
-            _statusLabel = new Label();
-            _statusLabel.Location = new Point(Ui.S(20), Ui.S(248));
-            _statusLabel.Size = Ui.Sz(550, 20);
-
-            _progress = new ProgressBar();
-            _progress.Location = new Point(Ui.S(20), Ui.S(270));
-            _progress.Size = Ui.Sz(550, 12);
-            _progress.Style = ProgressBarStyle.Marquee;
-            _progress.Visible = false;
-
-            body.Controls.Add(folderLabel);
-            body.Controls.Add(_folderBox);
-            body.Controls.Add(_browseButton);
-            body.Controls.Add(_autostart);
-            body.Controls.Add(_saveOnShutdown);
-            body.Controls.Add(_desktopShortcut);
-            body.Controls.Add(_startNow);
-            body.Controls.Add(note);
-            body.Controls.Add(_statusLabel);
-            body.Controls.Add(_progress);
-
-            FlowLayoutPanel buttons = new FlowLayoutPanel();
-            buttons.Dock = DockStyle.Bottom;
-            buttons.FlowDirection = FlowDirection.RightToLeft;
-            buttons.Height = Ui.S(56);
-            buttons.Padding = Ui.Pad(16, 10, 20, 10);
-
-            _closeButton = Ui.Button("Закрыть", true);
-            _closeButton.Click += delegate { Close(); };
-
-            _installButton = Ui.Button("Установить", true);
-            _installButton.Font = Ui.BoldFont;
+            _installButton = new FlatButton("", ButtonLook.Primary);
+            _installButton.AutoSize = false;
+            _installButton.Font = Ui.ButtonFont;
+            _installButton.Size = new Size(width, Ui.S(48));
             _installButton.Click += OnInstall;
+            column.Controls.Add(_installButton);
 
-            _uninstallButton = Ui.Button("Удалить", true);
+            _status = Ui.Label("", Ui.SmallFont, Theme.Muted);
+            _status.AutoSize = false;
+            _status.AutoEllipsis = true;
+            _status.Size = new Size(width, Ui.S(20));
+            _status.TextAlign = ContentAlignment.MiddleCenter;
+            _status.Margin = Ui.Pad(0, 10, 0, 0);
+            column.Controls.Add(_status);
+
+            _uninstallButton = new FlatButton(L.T("setup.uninstall"), ButtonLook.Quiet);
+            _uninstallButton.Anchor = AnchorStyles.None;
+            _uninstallButton.Margin = Ui.Pad(0, 6, 0, 0);
             _uninstallButton.Click += OnUninstall;
+            column.Controls.Add(_uninstallButton);
 
-            buttons.Controls.Add(_closeButton);
-            buttons.Controls.Add(_installButton);
-            buttons.Controls.Add(_uninstallButton);
-
-            Controls.Add(body);
-            Controls.Add(buttons);
-            Controls.Add(banner);
+            Controls.Add(column);
             AcceptButton = _installButton;
-            Shown += delegate { Ui.ForceToFront(this); };
+            ActiveControl = _installButton;
+            RefreshMode();
+            ClientSize = column.PreferredSize;
+            ResumeLayout(true);
         }
 
-        private CheckBox MakeCheck(string text, int y)
+        private static TableLayoutPanel Pair(int width, Control left, Control right)
         {
-            CheckBox box = new CheckBox();
-            box.Text = text;
-            box.AutoSize = true;
-            box.Location = new Point(Ui.S(20), Ui.S(y));
+            TableLayoutPanel row = new TableLayoutPanel();
+            row.AutoSize = true;
+            row.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            row.MinimumSize = new Size(width, 0);
+            row.MaximumSize = new Size(width, 0);
+            row.ColumnCount = 2;
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.Controls.Add(left, 0, 0);
+            row.Controls.Add(right, 1, 0);
+            return row;
+        }
+
+        private static FlatCheck AddCheck(TableLayoutPanel column, string text, string hint, bool on)
+        {
+            FlatCheck box = new FlatCheck(L.T(text), hint == null ? null : L.T(hint));
+            box.Checked = on;
+            column.Controls.Add(box);
             return box;
         }
 
         private void RefreshMode()
         {
-            bool installed = Installer.IsInstalled(_folderBox.Text.Trim());
-            _installButton.Text = installed ? "Переустановить" : "Установить";
+            bool installed = Installer.IsInstalled(_folder);
+            _installButton.Text = L.T(installed ? "setup.update" : "setup.install");
             _uninstallButton.Visible = installed;
-            _statusLabel.Text = installed
-                ? "Программа уже установлена в этой папке."
-                : "";
+            _status.Text = L.T(installed ? "setup.already" : "setup.note");
+        }
+
+        private void OnLanguage(object sender, EventArgs e)
+        {
+            _language = _languageBox.Code;
+            _wantAutostart = _autostart.Checked;
+            _wantShutdown = _saveOnShutdown.Checked;
+            _wantShortcut = _shortcut.Checked;
+            _wantStart = _startNow.Checked;
+            L.Use(_language);
+            // Let the drop-down finish closing before its control is replaced.
+            BeginInvoke((MethodInvoker)delegate { Build(); });
         }
 
         private void OnBrowse(object sender, EventArgs e)
         {
             using (FolderBrowserDialog dialog = new FolderBrowserDialog())
             {
-                dialog.Description = "Выберите папку для установки";
-                dialog.SelectedPath = _folderBox.Text;
-                if (dialog.ShowDialog(this) == DialogResult.OK)
-                {
-                    _folderBox.Text = Path.Combine(dialog.SelectedPath, Paths.AppName);
-                    RefreshMode();
-                }
+                dialog.Description = L.T("setup.browseTitle");
+                dialog.SelectedPath = _folder;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                _folder = Path.GetFileName(dialog.SelectedPath.TrimEnd('\\'))
+                        .Equals(Paths.AppName, StringComparison.OrdinalIgnoreCase)
+                    ? dialog.SelectedPath : Path.Combine(dialog.SelectedPath, Paths.AppName);
+                _folderLabel.Text = _folder;
+                _folderLabel.AccessibleName = L.T("setup.folder") + ": " + _folder;
+                RefreshMode();
             }
         }
 
         private void SetBusy(bool busy)
         {
             _busy = busy;
-            _progress.Visible = busy;
             _installButton.Enabled = !busy;
             _uninstallButton.Enabled = !busy;
-            _closeButton.Enabled = !busy;
             _browseButton.Enabled = !busy;
-            _folderBox.Enabled = !busy;
+            _languageBox.Enabled = !busy;
+            _autostart.Enabled = _saveOnShutdown.Enabled = _shortcut.Enabled = _startNow.Enabled = !busy;
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            // Closing halfway would leave a half-copied program behind.
+            if (_busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+            base.OnFormClosing(e);
         }
 
         private void Report(string text)
         {
-            try { BeginInvoke((MethodInvoker)delegate { _statusLabel.Text = text; }); }
+            try { BeginInvoke((MethodInvoker)delegate { _status.Text = text; }); }
             catch { }
+        }
+
+        private void Run(Action work, bool removing, string doneText)
+        {
+            SetBusy(true);
+            Thread worker = new Thread(delegate()
+            {
+                Exception failure = null;
+                try { work(); }
+                catch (Exception ex) { failure = ex; Log.Error("setup failed", ex); }
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    SetBusy(false);
+                    RefreshMode();
+                    if (removing && failure == null)
+                    {
+                        // The folder itself disappears a couple of seconds later.
+                        _installButton.Text = L.T("setup.install");
+                        _uninstallButton.Visible = false;
+                    }
+                    _status.Text = failure == null ? doneText : L.T("common.error", failure.Message);
+                });
+            });
+            worker.IsBackground = true;
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
         }
 
         private void OnInstall(object sender, EventArgs e)
         {
             if (_busy) return;
-            string target = _folderBox.Text.Trim();
-            if (target.Length == 0) { _statusLabel.Text = "Укажите папку."; return; }
-
             InstallOptions options = new InstallOptions();
-            options.TargetDir = target;
+            options.TargetDir = _folder;
             options.StartWithWindows = _autostart.Checked;
             options.SaveOnShutdown = _saveOnShutdown.Checked;
-            options.CreateDesktopShortcut = _desktopShortcut.Checked;
+            options.CreateDesktopShortcut = _shortcut.Checked;
             options.StartNow = _startNow.Checked;
-
-            SetBusy(true);
-            Thread worker = new Thread(delegate()
-            {
-                Exception failure = null;
-                try { Installer.Install(options, Report); }
-                catch (Exception ex) { failure = ex; Log.Error("install failed", ex); }
-                Exception error = failure;
-                BeginInvoke((MethodInvoker)delegate { OnFinished(error, true); });
-            });
-            worker.IsBackground = true;
-            worker.SetApartmentState(ApartmentState.STA);
-            worker.Start();
+            options.SetLanguage = true;
+            options.Language = _language;
+            Run(delegate { Installer.Install(options, Report); }, false, L.T("setup.installed"));
         }
 
         private void OnUninstall(object sender, EventArgs e)
         {
             if (_busy) return;
-            DialogResult keep = MessageBox.Show(this,
-                "Сохранить записанные снимки и журналы?" + Environment.NewLine + Environment.NewLine +
-                "Да — оставить их в " + Paths.DataDir + Environment.NewLine +
-                "Нет — удалить всё.",
-                "Удаление SessionRestore", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (keep == DialogResult.Cancel) return;
+            int answer = Ui.Ask(this, L.T("setup.askKeep"), L.T("setup.askKeepText"),
+                L.T("setup.keepData"), L.T("setup.deleteData"), L.T("common.cancel"));
+            if (answer != 0 && answer != 1) return;
 
-            string target = _folderBox.Text.Trim();
-            bool keepSnapshots = keep == DialogResult.Yes;
-
-            SetBusy(true);
-            Thread worker = new Thread(delegate()
-            {
-                Exception failure = null;
-                try { Installer.Uninstall(target, keepSnapshots, Report); }
-                catch (Exception ex) { failure = ex; Log.Error("uninstall failed", ex); }
-                Exception error = failure;
-                BeginInvoke((MethodInvoker)delegate { OnFinished(error, false); });
-            });
-            worker.IsBackground = true;
-            worker.SetApartmentState(ApartmentState.STA);
-            worker.Start();
-        }
-
-        private void OnFinished(Exception failure, bool wasInstall)
-        {
-            SetBusy(false);
-            if (failure != null)
-            {
-                _statusLabel.Text = "Ошибка: " + failure.Message;
-                MessageBox.Show(this, failure.Message, "Установка SessionRestore",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-            RefreshMode();
-            _statusLabel.Text = wasInstall
-                ? "Установлено. Программа работает в области уведомлений."
-                : "Удалено.";
-            if (!wasInstall) _uninstallButton.Visible = false;
+            string target = _folder;
+            Run(delegate { Installer.Uninstall(target, answer == 0, Report); }, true, L.T("setup.removed"));
         }
     }
 
@@ -266,6 +261,7 @@ namespace SessionRestore
         public static int Main(string[] args)
         {
             Paths.EnsureDataDirs();
+            L.Use(Settings.Current.Language);
 
             bool silent = false, uninstall = false, keepSnapshots = true;
             InstallOptions options = new InstallOptions();
@@ -286,6 +282,13 @@ namespace SessionRestore
                 else if (lower == "--no-shortcut") options.CreateDesktopShortcut = false;
                 else if (lower == "--no-start") options.StartNow = false;
                 else if (lower.StartsWith("--dir=")) options.TargetDir = arg.Substring("--dir=".Length).Trim('"');
+                else if (lower.StartsWith("--lang="))
+                {
+                    options.SetLanguage = true;
+                    options.Language = lower.Substring("--lang=".Length);
+                    if (L.IndexOf(options.Language) < 0) options.Language = null;
+                    L.Use(options.Language);
+                }
             }
 
             if (uninstall)
@@ -301,7 +304,7 @@ namespace SessionRestore
             }
 
             Ui.Init();
-            Application.Run(new SetupForm());
+            Application.Run(new SetupForm(options.SetLanguage ? options.Language : Settings.Current.Language));
             return 0;
         }
     }

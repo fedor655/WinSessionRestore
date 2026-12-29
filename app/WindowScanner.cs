@@ -231,9 +231,12 @@ namespace SessionRestore
             if (config.ExcludeProcesses != null)
                 foreach (string name in config.ExcludeProcesses) excludedProcesses.Add(name);
 
+            uint self = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
             List<WindowEntry> result = new List<WindowEntry>();
             foreach (RawWindow raw in TopLevelWindows())
             {
+                // The setup window is open while the first snapshot is taken.
+                if (raw.ProcessId == self) continue;
                 bool isUwp = raw.ClassName == "ApplicationFrameWindow";
                 uint targetPid = raw.ProcessId;
                 string aumid = null;
